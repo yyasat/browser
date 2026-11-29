@@ -14,7 +14,7 @@ MAL 浏览器云端更新 —— 你只需要在 GitHub 做这些
 这三个文件不要上传公开 GitHub。建议至少离线备份两份。
 
 三、GitHub 建 4 个 Actions Secrets
-仓库 hotship/MAL-Browser：
+仓库 yyasat/browser：
 Settings → Secrets and variables → Actions → New repository secret
 
 依次创建：
@@ -60,7 +60,7 @@ versionName 改成你要显示的版本号
 
 六、App 内更新规则
 MAL 会读取：
-https://api.github.com/repos/hotship/MAL-Browser/releases/latest
+https://api.github.com/repos/yyasat/browser/releases/latest
 
 再读取 Release 里的 update.json，用 versionCode 判断是否有新版。
 MAL 2.6 会在打开或重新回到 App 时自动检查（正常约每小时最多一次，失败后约 10 分钟可重试），用户不需要手动进入设置检查。

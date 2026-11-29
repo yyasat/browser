@@ -28,7 +28,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Public GitHub repository used by the in-app updater.
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"hotship/MAL-Browser\"")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"yyasat/browser\"")
     }
 
     if (malReleaseSigningReady) {
