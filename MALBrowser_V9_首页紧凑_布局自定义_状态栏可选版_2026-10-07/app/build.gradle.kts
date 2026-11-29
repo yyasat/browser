@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         // IMPORTANT: Keep this applicationId forever if you want Android updates to retain app/WebView data.
-        applicationId = "com.shixu.minibrowser"
+        applicationId = "com.yyasat.ergaimal"
         minSdk = 29
         targetSdk = 36
         versionCode = 13

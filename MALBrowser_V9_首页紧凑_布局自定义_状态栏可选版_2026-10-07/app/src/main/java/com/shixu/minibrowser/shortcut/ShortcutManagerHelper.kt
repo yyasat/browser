@@ -16,7 +16,7 @@ import com.shixu.minibrowser.data.WebsiteShortcut
 import java.io.File
 
 object ShortcutManagerHelper {
-    const val ACTION_OPEN_SHORTCUT = "com.shixu.minibrowser.OPEN_SHORTCUT"
+    const val ACTION_OPEN_SHORTCUT = "com.yyasat.ergaimal.OPEN_SHORTCUT"
     const val EXTRA_SHORTCUT_ID = "shortcut_id"
     const val EXTRA_SHORTCUT_URL = "shortcut_url"
     const val EXTRA_SHORTCUT_TITLE = "shortcut_title"

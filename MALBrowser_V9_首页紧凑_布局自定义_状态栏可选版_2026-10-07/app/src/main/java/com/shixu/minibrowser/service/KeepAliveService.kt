@@ -187,9 +187,9 @@ class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        const val ACTION_PAUSE_WEB = "com.shixu.minibrowser.KEEPALIVE_PAUSE"
-        const val ACTION_RESUME_WEB = "com.shixu.minibrowser.KEEPALIVE_RESUME"
-        const val ACTION_UPDATE_URL = "com.shixu.minibrowser.KEEPALIVE_UPDATE_URL"
+        const val ACTION_PAUSE_WEB = "com.yyasat.ergaimal.KEEPALIVE_PAUSE"
+        const val ACTION_RESUME_WEB = "com.yyasat.ergaimal.KEEPALIVE_RESUME"
+        const val ACTION_UPDATE_URL = "com.yyasat.ergaimal.KEEPALIVE_UPDATE_URL"
         const val EXTRA_URL = "url"
         private const val CHANNEL_KEEP_ALIVE = "mal_keep_alive"
         private const val NOTIFICATION_ID = 7101

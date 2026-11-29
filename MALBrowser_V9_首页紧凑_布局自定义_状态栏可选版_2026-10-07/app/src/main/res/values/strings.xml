@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MAL浏览器</string>
+    <string name="app_name">二改MAL</string>
     <string name="url_hint">输入网址，例如 example.com</string>
     <string name="open">打开</string>
     <string name="back">返回</string>

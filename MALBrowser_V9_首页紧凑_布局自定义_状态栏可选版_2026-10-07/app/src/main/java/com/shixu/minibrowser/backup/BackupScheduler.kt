@@ -13,8 +13,8 @@ import com.shixu.minibrowser.BrowserPrefs
  * Android may defer alarms while the device is idle; MainActivity also performs a due check on resume.
  */
 object BackupScheduler {
-    const val ACTION_GITHUB = "com.shixu.minibrowser.backup.AUTO_GITHUB"
-    const val ACTION_LOCAL = "com.shixu.minibrowser.backup.AUTO_LOCAL"
+    const val ACTION_GITHUB = "com.yyasat.ergaimal.backup.AUTO_GITHUB"
+    const val ACTION_LOCAL = "com.yyasat.ergaimal.backup.AUTO_LOCAL"
 
     private const val REQUEST_GITHUB = 4101
     private const val REQUEST_LOCAL = 4102
