@@ -144,7 +144,9 @@ object SiteIdentityHelper {
             val cookie = runCatching { CookieManager.getInstance().getCookie(manifestUrl) }.getOrNull()
 
             Thread {
-                val manifest = fetchManifest(manifestUrl, userAgent, cookie, pageUrl) ?: return@Thread
+                // Network failures (timeouts, resets on sites that need a VPN/proxy) must never
+                // escape this background thread: an uncaught exception here kills the whole app.
+                val manifest = runCatching { fetchManifest(manifestUrl, userAgent, cookie, pageUrl) }.getOrNull() ?: return@Thread
                 val enrichedTitle = chooseBestTitle(manifest.titleCandidates + domCandidates, pageUrl)
                 val enrichedIcons = (manifest.iconUrls + domIcons).distinct()
                 val enriched = PageMeta(enrichedTitle, domMeta.rawTitle, enrichedIcons)

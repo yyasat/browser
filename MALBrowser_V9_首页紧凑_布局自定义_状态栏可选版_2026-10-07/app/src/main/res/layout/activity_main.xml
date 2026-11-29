@@ -331,6 +331,17 @@
                 android:textSize="12sp" />
 
             <Button
+                android:id="@+id/tabsButton"
+                style="@style/MAL.SecondaryButton"
+                android:layout_width="38dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="7dp"
+                android:contentDescription="标签页"
+                android:text="1"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
                 android:id="@+id/browserMenuButton"
                 style="@style/MAL.SecondaryButton"
                 android:layout_width="42dp"
@@ -361,8 +372,8 @@
             android:progressTint="@color/accent"
             android:visibility="gone" />
 
-        <WebView
-            android:id="@+id/webView"
+        <FrameLayout
+            android:id="@+id/webContainer"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"

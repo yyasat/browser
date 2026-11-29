@@ -23,6 +23,8 @@ import android.view.WindowManager
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.WebResourceError
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.PermissionRequest
@@ -85,8 +87,23 @@ open class MainActivity : AppCompatActivity() {
 
     private var shortcutMode = false
     private var currentShortcutId: String? = null
-    private var lastPageTitle: String = ""
-    private var lastFavicon: Bitmap? = null
+    /** One open page. Title/icon are tracked per tab so switching tabs keeps each page's identity. */
+    private class BrowserTab(val view: WebView) {
+        var title: String = ""
+        var favicon: Bitmap? = null
+        var progress: Int = 100
+    }
+
+    private val tabs = mutableListOf<BrowserTab>()
+    private var currentTabIndex = 0
+    private val currentTab: BrowserTab get() = tabs[currentTabIndex]
+    private val webView: WebView get() = currentTab.view
+    private var lastPageTitle: String
+        get() = currentTab.title
+        set(value) { currentTab.title = value }
+    private var lastFavicon: Bitmap?
+        get() = currentTab.favicon
+        set(value) { currentTab.favicon = value }
     private var currentCategory = "全部"
     private var browserVisible = false
     private var mainRendererGone = false
@@ -155,10 +172,12 @@ open class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         database = BrowserDatabase(this)
-        nativeBridge = NativeWebBridge(this, { binding.webView }, { BrowserPrefs.webNotifications(this) })
+        nativeBridge = NativeWebBridge(this, { webView }, { BrowserPrefs.webNotifications(this) })
 
         configureSystemInsets()
-        configureWebView()
+        configureImeInsets()
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+        addTab(select = true)
         configureBrowserUi()
         configureBackHandling()
         requestNotificationPermissionOnce()
@@ -171,7 +190,7 @@ open class MainActivity : AppCompatActivity() {
             shortcutMode = intent.action == ShortcutManagerHelper.ACTION_OPEN_SHORTCUT
             if (shortcutMode) {
                 applyDisplayMode(true)
-                binding.webView.loadUrl(restoredUrl)
+                webView.loadUrl(restoredUrl)
             } else {
                 openUrl(restoredUrl)
             }
@@ -195,7 +214,7 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (!mainRendererGone) binding.webView.onResume()
+        if (!mainRendererGone) tabs.forEach { runCatching { it.view.onResume() } }
         if (BrowserPrefs.keepAlive(this)) {
             runCatching { startService(Intent(this, KeepAliveService::class.java).setAction(KeepAliveService.ACTION_PAUSE_WEB)) }
         }
@@ -204,6 +223,7 @@ open class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!mainRendererGone) applyUserAgentSetting()
+        updateTabsButton()
         if (!browserVisible) refreshHome()
         applySystemUiMode()
         BackupScheduler.rescheduleAll(this)
@@ -221,17 +241,17 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         if (!mainRendererGone) {
-            binding.webView.url?.takeIf(UrlTools::isHttpOrHttps)?.let { outState.putString(STATE_CURRENT_URL, it) }
+            webView.url?.takeIf(UrlTools::isHttpOrHttps)?.let { outState.putString(STATE_CURRENT_URL, it) }
         }
         outState.putBoolean("browser_visible", browserVisible)
         super.onSaveInstanceState(outState)
     }
 
     override fun onStop() {
-        if (!mainRendererGone) runCatching { binding.webView.onPause() }
+        if (!mainRendererGone) tabs.forEach { runCatching { it.view.onPause() } }
         CookieManager.getInstance().flush()
         if (BrowserPrefs.keepAlive(this)) {
-            val url = if (!mainRendererGone) binding.webView.url?.takeIf(UrlTools::isHttpOrHttps) ?: database.getLastUrl() else database.getLastUrl()
+            val url = if (!mainRendererGone) webView.url?.takeIf(UrlTools::isHttpOrHttps) ?: database.getLastUrl() else database.getLastUrl()
             val intent = Intent(this, KeepAliveService::class.java)
                 .setAction(KeepAliveService.ACTION_RESUME_WEB)
                 .putExtra(KeepAliveService.EXTRA_URL, url)
@@ -249,15 +269,15 @@ open class MainActivity : AppCompatActivity() {
         iconDecodeExecutor.shutdownNow()
         iconCache.evictAll()
         if (!mainRendererGone) {
-            runCatching {
-                binding.webView.apply {
+            tabs.forEach { tab -> runCatching {
+                tab.view.apply {
                     stopLoading()
                     removeJavascriptInterface(NativeWebBridge.INTERFACE_NAME)
                     webChromeClient = null
                     webViewClient = WebViewClient()
                     destroy()
                 }
-            }
+            } }
         }
         database.close()
         super.onDestroy()
@@ -362,10 +382,12 @@ open class MainActivity : AppCompatActivity() {
                 openTypedUrl(); true
             } else false
         }
-        binding.backButton.setOnClickListener { if (binding.webView.canGoBack()) binding.webView.goBack() }
+        binding.backButton.setOnClickListener { if (webView.canGoBack()) webView.goBack() }
         binding.addCategoryButton.setOnClickListener { showAddCategoryDialog() }
         binding.manageCategoryButton.setOnClickListener { showManageCategoryDialog() }
         binding.browserMenuButton.setOnClickListener { showBrowserMenu() }
+        binding.tabsButton.setOnClickListener { showTabsDialog() }
+        binding.tabsButton.setOnLongClickListener { openNewTab(null); true }
         configureWebsiteDragging()
     }
 
@@ -373,7 +395,7 @@ open class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    binding.webView.canGoBack() && browserVisible -> binding.webView.goBack()
+                    webView.canGoBack() && browserVisible -> webView.goBack()
                     shortcutMode -> finish()
                     browserVisible -> showHome()
                     else -> finish()
@@ -383,26 +405,27 @@ open class MainActivity : AppCompatActivity() {
     }
 
     @Suppress("SetJavaScriptEnabled")
-    private fun configureWebView() {
-        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+    private fun setupTab(webView: WebView) {
+        fun isCurrent(v: WebView?): Boolean = tabs.isNotEmpty() && v === this@MainActivity.webView
+        fun tabOf(v: WebView?): BrowserTab? = tabs.firstOrNull { it.view === v }
         WebViewCompatibility.applyVisibleProfile(
-            webView = binding.webView,
+            webView = webView,
             context = this,
             supportMultipleWindows = true,
             mediaPlaybackRequiresGesture = true
         )
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            setAcceptThirdPartyCookies(binding.webView, true)
+            setAcceptThirdPartyCookies(webView, true)
         }
-        binding.webView.addJavascriptInterface(nativeBridge, NativeWebBridge.INTERFACE_NAME)
-        NativeWebBridge.installDocumentStartScript(binding.webView)
+        webView.addJavascriptInterface(nativeBridge, NativeWebBridge.INTERFACE_NAME)
+        NativeWebBridge.installDocumentStartScript(webView)
 
-        binding.webView.webViewClient = object : WebViewClient() {
+        webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 view.evaluateJavascript(NativeWebBridge.injectionScript(), null)
-                lastPageTitle = ""
-                lastFavicon = null
+                tabOf(view)?.let { it.title = ""; it.favicon = null }
+                if (!isCurrent(view)) { super.onPageStarted(view, url, favicon); return }
                 binding.loadingProgress.visibility = View.VISIBLE
                 binding.pageTitle.text = "正在打开…"
                 binding.pageDomain.text = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }.orEmpty()
@@ -412,6 +435,12 @@ open class MainActivity : AppCompatActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
+                if (url.startsWith("mal-external:")) {
+                    val target = url.removePrefix("mal-external:")
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                        .onFailure { Toast.makeText(this@MainActivity, "没有可用的系统浏览器。", Toast.LENGTH_SHORT).show() }
+                    return true
+                }
                 return if (UrlTools.isHttpOrHttps(url)) false else {
                     openExternalScheme(url); true
                 }
@@ -419,7 +448,7 @@ open class MainActivity : AppCompatActivity() {
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
-                if (!shortcutMode || BrowserPrefs.showStatusBarInShortcut(this@MainActivity)) {
+                if (isCurrent(view) && (!shortcutMode || BrowserPrefs.showStatusBarInShortcut(this@MainActivity))) {
                     view.postDelayed({ updatePageChromeColor(view) }, 120L)
                 }
             }
@@ -427,6 +456,8 @@ open class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 view.evaluateJavascript(NativeWebBridge.injectionScript(), null)
+                tabOf(view)?.progress = 100
+                if (!isCurrent(view)) return
                 binding.loadingProgress.visibility = View.GONE
                 if (UrlTools.isHttpOrHttps(url)) {
                     database.saveLastUrl(url)
@@ -441,24 +472,36 @@ open class MainActivity : AppCompatActivity() {
                 updateNavButtons()
             }
 
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                super.onReceivedError(view, request, error)
+                if (!request.isForMainFrame) return
+                val failing = request.url.toString()
+                if (!UrlTools.isHttpOrHttps(failing)) return
+                tabOf(view)?.progress = 100
+                if (isCurrent(view)) binding.loadingProgress.visibility = View.GONE
+                showNetworkErrorPage(view, failing, error.description?.toString().orEmpty().ifBlank { "错误码 ${error.errorCode}" })
+            }
+
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 return handleMainRendererGone(view, detail)
             }
         }
 
-        binding.webView.webChromeClient = object : WebChromeClient() {
+        webView.webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView, title: String?) {
-                lastPageTitle = title.orEmpty()
-                binding.pageTitle.text = lastPageTitle.ifBlank { "网页" }
+                tabOf(view)?.title = title.orEmpty()
+                if (isCurrent(view)) binding.pageTitle.text = title.orEmpty().ifBlank { "网页" }
                 super.onReceivedTitle(view, title)
             }
 
             override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
-                lastFavicon = icon
+                tabOf(view)?.favicon = icon
                 super.onReceivedIcon(view, icon)
             }
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                tabOf(view)?.progress = newProgress
+                if (!isCurrent(view)) { super.onProgressChanged(view, newProgress); return }
                 binding.loadingProgress.progress = newProgress
                 binding.loadingProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
                 super.onProgressChanged(view, newProgress)
@@ -496,6 +539,13 @@ open class MainActivity : AppCompatActivity() {
                 isUserGesture: Boolean,
                 resultMsg: android.os.Message
             ): Boolean {
+                if (!shortcutMode && tabs.size < MAX_TABS) {
+                    val tab = addTab(select = true)
+                    val transport = resultMsg.obj as WebView.WebViewTransport
+                    transport.webView = tab.view
+                    resultMsg.sendToTarget()
+                    return true
+                }
                 val tempWebView = WebView(this@MainActivity)
                 tempWebView.settings.apply {
                     javaScriptEnabled = true
@@ -505,7 +555,7 @@ open class MainActivity : AppCompatActivity() {
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     javaScriptCanOpenWindowsAutomatically = true
                     setSupportMultipleWindows(false)
-                    userAgentString = binding.webView.settings.userAgentString
+                    userAgentString = webView.settings.userAgentString
                 }
                 CookieManager.getInstance().setAcceptThirdPartyCookies(tempWebView, true)
                 tempWebView.webViewClient = object : WebViewClient() {
@@ -513,7 +563,7 @@ open class MainActivity : AppCompatActivity() {
                         val url = request.url.toString()
                         if (url == "about:blank") return false
                         if (UrlTools.isHttpOrHttps(url)) {
-                            binding.webView.loadUrl(url)
+                            view.loadUrl(url)
                         } else {
                             openExternalScheme(url)
                         }
@@ -524,7 +574,7 @@ open class MainActivity : AppCompatActivity() {
 
                     override fun onPageStarted(temp: WebView, url: String?, favicon: Bitmap?) {
                         if (!url.isNullOrBlank() && url != "about:blank" && UrlTools.isHttpOrHttps(url)) {
-                            binding.webView.loadUrl(url)
+                            view.loadUrl(url)
                             temp.stopLoading()
                             temp.destroy()
                         }
@@ -543,10 +593,10 @@ open class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             if (url.startsWith("blob:") || url.startsWith("data:")) {
                 val fileName = URLUtil.guessFileName("https://mal.local/file", contentDisposition, mimeType)
-                binding.webView.evaluateJavascript(
+                webView.evaluateJavascript(
                     "window.__MALSaveBlobUrl && window.__MALSaveBlobUrl(${JSONObject.quote(url)}, ${JSONObject.quote(fileName)});",
                     null
                 )
@@ -575,7 +625,7 @@ open class MainActivity : AppCompatActivity() {
             if (shortcut != null) {
                 currentShortcutId = shortcutId
                 applyDisplayMode(shortcut.displayMode == DISPLAY_FULLSCREEN)
-                binding.webView.loadUrl(shortcut.url)
+                webView.loadUrl(shortcut.url)
                 return
             }
             val fallbackUrl = intent.getStringExtra(ShortcutManagerHelper.EXTRA_SHORTCUT_URL)?.takeIf(UrlTools::isHttpOrHttps)
@@ -596,7 +646,7 @@ open class MainActivity : AppCompatActivity() {
                 )
                 currentShortcutId = shortcutId
                 applyDisplayMode(true)
-                binding.webView.loadUrl(fallbackUrl)
+                webView.loadUrl(fallbackUrl)
                 Toast.makeText(this, "已自动修复这个快捷方式的本地记录。", Toast.LENGTH_SHORT).show()
                 return
             }
@@ -607,7 +657,7 @@ open class MainActivity : AppCompatActivity() {
         shortcutMode = false
         if (BrowserPrefs.startOnHome(this)) {
             showHome()
-        } else if (initialLaunch || binding.webView.url.isNullOrBlank()) {
+        } else if (initialLaunch || webView.url.isNullOrBlank()) {
             val lastUrl = database.getLastUrl()
             if (!lastUrl.isNullOrBlank()) openUrl(lastUrl) else showHome()
         } else showBrowserUi()
@@ -671,7 +721,24 @@ open class MainActivity : AppCompatActivity() {
     private fun openUrl(url: String) {
         showBrowserUi()
         binding.urlInput.setText(url)
-        binding.webView.loadUrl(url)
+        webView.loadUrl(url)
+    }
+
+    /**
+     * Home-screen entries open in a new tab when the current tab already shows a page,
+     * so several sites stay open at once. An existing tab on the same site is reused.
+     */
+    private fun openSiteFromHome(url: String) {
+        val host = runCatching { Uri.parse(url).host }.getOrNull()
+        val existing = tabs.indexOfFirst { tab ->
+            val tabUrl = tab.view.url ?: return@indexOfFirst false
+            !host.isNullOrBlank() && runCatching { Uri.parse(tabUrl).host }.getOrNull() == host
+        }
+        when {
+            existing >= 0 -> { selectTab(existing); showBrowserUi() }
+            webView.url.isNullOrBlank() || webView.url == "about:blank" -> openUrl(url)
+            else -> openNewTab(url)
+        }
     }
 
     private fun refreshHome() {
@@ -808,7 +875,7 @@ open class MainActivity : AppCompatActivity() {
                 columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                 setMargins(dp(1), 0, dp(1), dp(7))
             }
-            setOnClickListener { openUrl(site.url) }
+            setOnClickListener { openSiteFromHome(site.url) }
             setOnLongClickListener { view ->
                 view.alpha = 0.62f
                 val data = ClipData.newPlainText("mal-site", site.id.toString())
@@ -843,7 +910,7 @@ open class MainActivity : AppCompatActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(2), dp(6), dp(2), 0)
-            setOnClickListener { openUrl(site.url) }
+            setOnClickListener { openSiteFromHome(site.url) }
             // Keep the launcher-like appearance clean: long-press the name for management,
             // long-press the icon/empty area to drag-sort.
             setOnLongClickListener { showWebsiteMenu(site); true }
@@ -858,7 +925,7 @@ open class MainActivity : AppCompatActivity() {
             .setTitle(site.title)
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> openUrl(site.url)
+                    0 -> openSiteFromHome(site.url)
                     1 -> chooseCategory(site)
                     2 -> createAndPinShortcut(site.title, site.url, site.iconPath)
                     3 -> AlertDialog.Builder(this)
@@ -971,26 +1038,29 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun showBrowserMenu() {
-        val items = arrayOf("主页", "前进", "刷新", "添加到桌面", "保存到首页", "添加网页", "新建分类", "浏览器设置")
+        val items = arrayOf("主页", "前进", "刷新", "强制刷新（拉取最新）", "新建标签页", "标签页列表", "添加到桌面", "保存到首页", "添加网页", "新建分类", "浏览器设置")
         AlertDialog.Builder(this)
             .setTitle("网页菜单")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> showHome()
-                    1 -> if (binding.webView.canGoForward()) binding.webView.goForward()
+                    1 -> if (webView.canGoForward()) webView.goForward()
                          else Toast.makeText(this, "没有可前进的页面。", Toast.LENGTH_SHORT).show()
-                    2 -> binding.webView.reload()
-                    3 -> showAddShortcutDialog()
-                    4 -> saveCurrentPageToLibrary()
-                    5 -> startActivity(Intent(this, SiteTestActivity::class.java).putExtra(SiteTestActivity.EXTRA_URL, binding.webView.url))
-                    6 -> showAddCategoryDialog()
-                    7 -> startActivity(Intent(this, SettingsActivity::class.java))
+                    2 -> refreshPage(hard = false)
+                    3 -> refreshPage(hard = true)
+                    4 -> openNewTab(null)
+                    5 -> showTabsDialog()
+                    6 -> showAddShortcutDialog()
+                    7 -> saveCurrentPageToLibrary()
+                    8 -> startActivity(Intent(this, SiteTestActivity::class.java).putExtra(SiteTestActivity.EXTRA_URL, webView.url))
+                    9 -> showAddCategoryDialog()
+                    10 -> startActivity(Intent(this, SettingsActivity::class.java))
                 }
             }.show()
     }
 
     private fun saveCurrentPageToLibrary() {
-        val url = binding.webView.url?.takeIf(UrlTools::isHttpOrHttps) ?: run {
+        val url = webView.url?.takeIf(UrlTools::isHttpOrHttps) ?: run {
             Toast.makeText(this, "当前页面不能保存。", Toast.LENGTH_SHORT).show(); return
         }
         if (database.getCategories().isEmpty()) database.addCategory("未分类")
@@ -1017,7 +1087,7 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun showAddShortcutDialog() {
-        val url = binding.webView.url?.takeIf(UrlTools::isHttpOrHttps)
+        val url = webView.url?.takeIf(UrlTools::isHttpOrHttps)
         if (url == null) {
             Toast.makeText(this, "当前页面不能添加到桌面。", Toast.LENGTH_SHORT).show(); return
         }
@@ -1115,9 +1185,17 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun handleMainRendererGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-        if (view !== binding.webView) {
+        val crashedIndex = tabs.indexOfFirst { it.view === view }
+        if (crashedIndex < 0) {
             runCatching { (view.parent as? ViewGroup)?.removeView(view) }
             runCatching { view.destroy() }
+            return true
+        }
+        if (tabs.size > 1) {
+            val reloadUrl = runCatching { view.url }.getOrNull()?.takeIf(UrlTools::isHttpOrHttps)
+            closeTab(crashedIndex, destroyView = true)
+            reloadUrl?.let { addTab(select = crashedIndex == currentTabIndex).view.loadUrl(it) }
+            Toast.makeText(this, "一个标签页的网页内核异常，已单独恢复。", Toast.LENGTH_SHORT).show()
             return true
         }
         val recoveryUrl = runCatching { view.url }.getOrNull()?.takeIf(UrlTools::isHttpOrHttps)
@@ -1139,10 +1217,11 @@ open class MainActivity : AppCompatActivity() {
     private fun resolveVisiblePageIdentity(view: WebView, url: String) {
         SiteIdentityHelper.requestPageMeta(view, url) { meta ->
             if (view.url != url) return@requestPageMeta
-            val resolvedTitle = meta.bestTitle.ifBlank { SiteIdentityHelper.cleanDisplayName(lastPageTitle, url) }
+            val resolvedTitle = meta.bestTitle.ifBlank { SiteIdentityHelper.cleanDisplayName(tabs.firstOrNull { it.view === view }?.title, url) }
+            val tab = tabs.firstOrNull { it.view === view } ?: return@requestPageMeta
             if (resolvedTitle.isNotBlank()) {
-                lastPageTitle = resolvedTitle
-                binding.pageTitle.text = resolvedTitle
+                tab.title = resolvedTitle
+                if (view === webView) binding.pageTitle.text = resolvedTitle
             }
 
             // Always try the higher-quality DOM/manifest icon list. WebChromeClient
@@ -1154,9 +1233,9 @@ open class MainActivity : AppCompatActivity() {
                 referer = url
             ) { bitmap ->
                 if (view.url == url && bitmap != null) {
-                    val currentArea = lastFavicon?.let { it.width.toLong() * it.height.toLong() } ?: 0L
+                    val currentArea = tab.favicon?.let { it.width.toLong() * it.height.toLong() } ?: 0L
                     val newArea = bitmap.width.toLong() * bitmap.height.toLong()
-                    if (newArea >= currentArea) lastFavicon = bitmap
+                    if (newArea >= currentArea) tab.favicon = bitmap
                 }
             }
         }
@@ -1352,7 +1431,7 @@ open class MainActivity : AppCompatActivity() {
             }
             val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf(UrlTools::isHttpOrHttps)
             if (!fallback.isNullOrBlank()) {
-                binding.webView.loadUrl(fallback)
+                webView.loadUrl(fallback)
             } else {
                 Toast.makeText(this, "手机没有可处理这个跳转的应用。", Toast.LENGTH_SHORT).show()
             }
@@ -1362,12 +1441,13 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun updateNavButtons() {
-        binding.backButton.isEnabled = binding.webView.canGoBack()
+        binding.backButton.isEnabled = webView.canGoBack()
         binding.backButton.alpha = if (binding.backButton.isEnabled) 1f else 0.35f
     }
 
     private fun applyUserAgentSetting() {
-        binding.webView.settings.userAgentString = buildUserAgent()
+        val ua = buildUserAgent()
+        tabs.forEach { it.view.settings.userAgentString = ua }
     }
 
     private fun buildUserAgent(): String = WebViewCompatibility.buildBrowserLikeUserAgent(this)
@@ -1396,11 +1476,212 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
+
+    // ---------------------------------------------------------------- tabs
+
+    /** Create a WebView tab, attach it to the container and optionally make it visible. */
+    private fun addTab(select: Boolean): BrowserTab {
+        val view = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.WHITE)
+            visibility = View.GONE
+        }
+        val tab = BrowserTab(view)
+        tabs += tab
+        binding.webContainer.addView(view)
+        setupTab(view)
+        if (select) selectTab(tabs.lastIndex) else updateTabsButton()
+        return tab
+    }
+
+    private fun selectTab(index: Int) {
+        if (index !in tabs.indices) return
+        currentTabIndex = index
+        tabs.forEachIndexed { i, tab ->
+            tab.view.visibility = if (i == index) View.VISIBLE else View.GONE
+        }
+        val tab = tabs[index]
+        val url = tab.view.url.orEmpty()
+        if (!shortcutMode) binding.urlInput.setText(url.takeIf(UrlTools::isHttpOrHttps).orEmpty())
+        binding.pageTitle.text = tab.title.ifBlank { "网页" }
+        binding.pageDomain.text = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+        binding.loadingProgress.progress = tab.progress
+        binding.loadingProgress.visibility = if (tab.progress in 1..99) View.VISIBLE else View.GONE
+        updateNavButtons()
+        updateTabsButton()
+        if (UrlTools.isHttpOrHttps(url)) updatePageChromeColor(tab.view) else setBrowserChromeColor(Color.WHITE)
+    }
+
+    private fun closeTab(index: Int, destroyView: Boolean = true) {
+        if (index !in tabs.indices) return
+        val tab = tabs.removeAt(index)
+        runCatching { binding.webContainer.removeView(tab.view) }
+        if (destroyView) runCatching {
+            tab.view.stopLoading()
+            tab.view.removeJavascriptInterface(NativeWebBridge.INTERFACE_NAME)
+            tab.view.destroy()
+        }
+        if (tabs.isEmpty()) {
+            addTab(select = true)
+            showHome()
+            return
+        }
+        val next = when {
+            index < currentTabIndex -> currentTabIndex - 1
+            index == currentTabIndex -> index.coerceAtMost(tabs.lastIndex)
+            else -> currentTabIndex
+        }
+        selectTab(next)
+    }
+
+    /** Open a page in a fresh tab; null opens a blank tab with the address bar focused. */
+    private fun openNewTab(url: String?) {
+        if (tabs.size >= MAX_TABS) {
+            Toast.makeText(this, "最多同时打开 $MAX_TABS 个标签页，请先关闭一些。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        addTab(select = true)
+        showBrowserUi()
+        if (url != null) {
+            binding.urlInput.setText(url)
+            webView.loadUrl(url)
+        } else {
+            binding.urlInput.setText("")
+            binding.urlInput.requestFocus()
+            getSystemService(InputMethodManager::class.java)?.showSoftInput(binding.urlInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun updateTabsButton() {
+        if (!::binding.isInitialized) return
+        binding.tabsButton.text = if (tabs.size > 99) "∞" else tabs.size.toString()
+        binding.tabsButton.contentDescription = "标签页，共 ${tabs.size} 个"
+    }
+
+    private fun showTabsDialog() {
+        val labels = tabs.mapIndexed { i, tab ->
+            val url = tab.view.url.orEmpty()
+            val host = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+            val name = tab.title.ifBlank { host.ifBlank { "空白标签页" } }
+            (if (i == currentTabIndex) "● " else "") + name
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("标签页（${tabs.size}）")
+            .setItems(labels) { _, which ->
+                selectTab(which)
+                showBrowserUi()
+            }
+            .setNeutralButton("新建") { _, _ -> openNewTab(null) }
+            .setNegativeButton("关闭当前") { _, _ -> closeTab(currentTabIndex) }
+            .setPositiveButton("完成", null)
+            .show()
+    }
+
+    // ---------------------------------------------------------------- refresh
+
+    /**
+     * Normal refresh reuses the HTTP cache rules of the page. Hard refresh bypasses the
+     * WebView memory/disk cache for this load and also asks a registered Service Worker
+     * to update, so PWA/Netlify/Vercel sites pull their newest deployment.
+     */
+    private fun refreshPage(hard: Boolean) {
+        val view = webView
+        val url = view.url
+        if (url.isNullOrBlank() || !UrlTools.isHttpOrHttps(url)) {
+            Toast.makeText(this, "当前没有可刷新的网页。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!hard) {
+            view.reload()
+            return
+        }
+        view.evaluateJavascript(
+            "(function(){try{if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){" +
+                "navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){try{r.update();}catch(e){}});});}}catch(e){}})();",
+            null
+        )
+        view.clearCache(false)
+        view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        view.loadUrl(url, mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache"))
+        // Restore normal caching for later navigations once this load has started.
+        view.postDelayed({ runCatching { view.settings.cacheMode = WebSettings.LOAD_DEFAULT } }, 1500L)
+        Toast.makeText(this, "正在强制刷新，跳过缓存拉取最新内容。", Toast.LENGTH_SHORT).show()
+    }
+
+    // ---------------------------------------------------------------- network errors
+
+    /**
+     * Main-frame network failures (common for sites that only work behind a VPN) get an
+     * inline error page instead of a hang. The page offers retry and opening in the
+     * system browser, so the app never sits on a dead WebView.
+     */
+    private fun showNetworkErrorPage(view: WebView, failingUrl: String, description: String) {
+        val safeUrl = android.text.TextUtils.htmlEncode(failingUrl)
+        val safeDesc = android.text.TextUtils.htmlEncode(description)
+        val html = """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>
+              body{font-family:sans-serif;margin:0;padding:48px 24px;color:#17181C;background:#F6F7FA}
+              h1{font-size:20px;margin:0 0 12px}
+              p{font-size:14px;line-height:1.6;color:#4F5560;margin:0 0 10px}
+              code{font-size:12px;word-break:break-all;color:#78808C}
+              .row{margin-top:24px;display:flex;gap:10px;flex-wrap:wrap}
+              a{display:inline-block;padding:12px 18px;border-radius:20px;text-decoration:none;font-size:14px}
+              .p{background:#17181C;color:#fff}.s{background:#fff;color:#17181C;border:1px solid #E3E7EE}
+            </style></head><body>
+            <h1>网页没有打开</h1>
+            <p>连接失败：$safeDesc</p>
+            <p>部分网站在当前网络下无法直连，开启 VPN（建议全局模式）后点“重新加载”即可。</p>
+            <p><code>$safeUrl</code></p>
+            <div class="row">
+              <a class="p" href="$safeUrl">重新加载</a>
+              <a class="s" href="mal-external:$safeUrl">用系统浏览器打开</a>
+            </div>
+            </body></html>
+        """.trimIndent()
+        view.loadDataWithBaseURL(failingUrl, html, "text/html", "UTF-8", failingUrl)
+    }
+
+    // ---------------------------------------------------------------- keyboard
+
+    /**
+     * With adjustResize + edge-to-edge, the IME inset must be applied manually. When the
+     * keyboard appears, the focused field inside the page is scrolled into view so sites
+     * that never move their own layout stay usable.
+     */
+    private fun configureImeInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.browserScreen) { view, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val bottom = if (ime.bottom > 0) (ime.bottom - bars.bottom).coerceAtLeast(0) else 0
+            if (view.paddingBottom != bottom) {
+                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
+                if (bottom > 0) view.postDelayed({ scrollFocusedFieldIntoView() }, 160L)
+            }
+            insets
+        }
+    }
+
+    private fun scrollFocusedFieldIntoView() {
+        if (tabs.isEmpty() || mainRendererGone) return
+        webView.evaluateJavascript(
+            "(function(){try{var e=document.activeElement;if(!e||e===document.body)return;" +
+                "var t=(e.tagName||'').toLowerCase();if(t!=='input'&&t!=='textarea'&&t!=='select'&&!e.isContentEditable)return;" +
+                "var r=e.getBoundingClientRect();var h=window.visualViewport?window.visualViewport.height:window.innerHeight;" +
+                "if(r.top<0||r.bottom>h){e.scrollIntoView({block:'center',inline:'nearest'});}}catch(_){}})();",
+            null
+        )
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val DISPLAY_FULLSCREEN = "fullscreen"
         private const val EXTRA_RENDERER_RECOVERY_URL = "renderer_recovery_url"
         private const val STATE_CURRENT_URL = "state_current_url"
+        private const val MAX_TABS = 12
     }
 }
