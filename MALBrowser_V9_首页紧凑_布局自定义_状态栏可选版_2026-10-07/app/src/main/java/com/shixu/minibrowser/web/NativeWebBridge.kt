@@ -188,6 +188,21 @@ class NativeWebBridge(
               if (window.__MAL_BRIDGE_INSTALLED__) return;
               window.__MAL_BRIDGE_INSTALLED__ = true;
 
+              // Android WebView paints the default focus ring orange (-webkit-focus-ring-color),
+              // while Chrome paints it near-black. Override only that UA default: :where() has
+              // zero specificity, so any outline a site defines still takes precedence.
+              (function installFocusStyle(){
+                try {
+                  if (document.getElementById("__mal_focus_style")) return;
+                  var root = document.head || document.documentElement;
+                  if (!root) { document.addEventListener("DOMContentLoaded", installFocusStyle, { once: true }); return; }
+                  var style = document.createElement("style");
+                  style.id = "__mal_focus_style";
+                  style.textContent = ":where(:focus-visible){outline-color:#101010;}";
+                  root.appendChild(style);
+                } catch(_) {}
+              })();
+
               function nativeNotify(title, options){
                 try {
                   var body = options && options.body ? String(options.body) : '';

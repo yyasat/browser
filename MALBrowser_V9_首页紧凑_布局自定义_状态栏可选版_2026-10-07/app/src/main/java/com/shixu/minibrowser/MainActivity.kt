@@ -59,6 +59,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.shixu.minibrowser.backup.BackupManager
 import com.shixu.minibrowser.backup.BackupScheduler
 import com.shixu.minibrowser.data.BrowserDatabase
+import com.shixu.minibrowser.data.PersistenceManager
 import com.shixu.minibrowser.data.SavedWebsite
 import com.shixu.minibrowser.data.WebsiteShortcut
 import com.shixu.minibrowser.databinding.ActivityMainBinding
@@ -183,6 +184,7 @@ open class MainActivity : AppCompatActivity() {
         requestNotificationPermissionOnce()
 
         if (BrowserPrefs.keepAlive(this)) startKeepAliveService()
+        establishPersistence()
 
         val restoredUrl = savedInstanceState?.getString(STATE_CURRENT_URL)?.takeIf(UrlTools::isHttpOrHttps)
         val wasBrowserVisible = savedInstanceState?.getBoolean("browser_visible", false) == true
@@ -457,9 +459,12 @@ open class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 view.evaluateJavascript(NativeWebBridge.injectionScript(), null)
                 tabOf(view)?.progress = 100
+                applySavedZoom(view, url)
                 if (!isCurrent(view)) return
                 binding.loadingProgress.visibility = View.GONE
                 if (UrlTools.isHttpOrHttps(url)) {
+                    PersistenceManager.flush()
+                    PersistenceManager.requestPersistentStorage(view)
                     database.saveLastUrl(url)
                     database.markWebsiteOpened(url)
                     if (!shortcutMode) binding.urlInput.setText(url)
@@ -920,7 +925,8 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun showWebsiteMenu(site: SavedWebsite) {
-        val items = arrayOf("打开", "移动到分类", "添加到桌面", "删除网页")
+        // Websites saved to the home page are protected: there is intentionally no delete entry.
+        val items = arrayOf("打开", "移动到分类", "添加到桌面")
         AlertDialog.Builder(this)
             .setTitle(site.title)
             .setItems(items) { _, which ->
@@ -928,25 +934,6 @@ open class MainActivity : AppCompatActivity() {
                     0 -> openSiteFromHome(site.url)
                     1 -> chooseCategory(site)
                     2 -> createAndPinShortcut(site.title, site.url, site.iconPath)
-                    3 -> AlertDialog.Builder(this)
-                        .setTitle("删除网页？")
-                        .setMessage("只删除 MAL 主页里的网页记录，不会清除网站 Cookie 或登录数据。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("删除") { _, _ ->
-                            val shortcutIds = database.deleteWebsiteAndShortcutMappings(site.id, site.url)
-                            ShortcutManagerHelper.disableShortcuts(this, shortcutIds)
-                            if (BrowserPrefs.githubSelectionInitialized(this)) {
-                                BrowserPrefs.setGithubSelectedUrls(this, BrowserPrefs.githubSelectedUrls(this) - site.url)
-                            }
-                            if (BrowserPrefs.localSelectionInitialized(this)) {
-                                BrowserPrefs.setLocalSelectedUrls(this, BrowserPrefs.localSelectedUrls(this) - site.url)
-                            }
-                            refreshHome()
-                            if (shortcutIds.isNotEmpty()) {
-                                Toast.makeText(this, "网页和 MAL 快捷方式记录已清理；若桌面仍保留旧图标，长按删除即可。", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                        .show()
                 }
             }.show()
     }
@@ -1038,7 +1025,7 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun showBrowserMenu() {
-        val items = arrayOf("主页", "前进", "刷新", "强制刷新（拉取最新）", "新建标签页", "标签页列表", "添加到桌面", "保存到首页", "添加网页", "新建分类", "浏览器设置")
+        val items = arrayOf("主页", "前进", "刷新", "强制刷新（拉取最新）", "网页缩放", "新建标签页", "标签页列表", "添加到桌面", "保存到首页", "添加网页", "新建分类", "浏览器设置")
         AlertDialog.Builder(this)
             .setTitle("网页菜单")
             .setItems(items) { _, which ->
@@ -1048,13 +1035,14 @@ open class MainActivity : AppCompatActivity() {
                          else Toast.makeText(this, "没有可前进的页面。", Toast.LENGTH_SHORT).show()
                     2 -> refreshPage(hard = false)
                     3 -> refreshPage(hard = true)
-                    4 -> openNewTab(null)
-                    5 -> showTabsDialog()
-                    6 -> showAddShortcutDialog()
-                    7 -> saveCurrentPageToLibrary()
-                    8 -> startActivity(Intent(this, SiteTestActivity::class.java).putExtra(SiteTestActivity.EXTRA_URL, webView.url))
-                    9 -> showAddCategoryDialog()
-                    10 -> startActivity(Intent(this, SettingsActivity::class.java))
+                    4 -> showZoomDialog()
+                    5 -> openNewTab(null)
+                    6 -> showTabsDialog()
+                    7 -> showAddShortcutDialog()
+                    8 -> saveCurrentPageToLibrary()
+                    9 -> startActivity(Intent(this, SiteTestActivity::class.java).putExtra(SiteTestActivity.EXTRA_URL, webView.url))
+                    10 -> showAddCategoryDialog()
+                    11 -> startActivity(Intent(this, SettingsActivity::class.java))
                 }
             }.show()
     }
@@ -1674,6 +1662,84 @@ open class MainActivity : AppCompatActivity() {
                 "if(r.top<0||r.bottom>h){e.scrollIntoView({block:'center',inline:'nearest'});}}catch(_){}})();",
             null
         )
+    }
+
+
+    // ---------------------------------------------------------------- persistence
+
+    private fun establishPersistence() {
+        val firstTime = runCatching { PersistenceManager.establish(this, webView) }.getOrDefault(false)
+        if (!firstTime) return
+        AlertDialog.Builder(this)
+            .setTitle("已成功持久化")
+            .setMessage(
+                "网站的登录状态、Cookie、LocalStorage、IndexedDB、缓存、首页网页、分类、快捷方式和缩放设置都会长期保存在本机。\n\n" +
+                    "二改MAL 不提供删除单个网站数据的功能。只有你在系统设置里主动清除本应用数据，或卸载应用时，这些数据才会被清除。"
+            )
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    // ---------------------------------------------------------------- zoom
+
+    /** Apply the saved zoom when a page of a different site finishes loading in this tab. */
+    private fun applySavedZoom(view: WebView, url: String) {
+        if (!UrlTools.isHttpOrHttps(url)) return
+        val percent = PersistenceManager.zoomFor(this, url)
+        if (view.settings.textZoom != percent) view.settings.textZoom = percent
+    }
+
+    private fun showZoomDialog() {
+        val view = webView
+        val url = view.url
+        if (!UrlTools.isHttpOrHttps(url.orEmpty())) {
+            Toast.makeText(this, "当前没有可缩放的网页。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val host = PersistenceManager.hostOf(url).orEmpty()
+        var percent = PersistenceManager.zoomFor(this, url)
+        val label = TextView(this).apply {
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.ink))
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val hint = TextView(this).apply {
+            text = "保存给 $host，下次打开这个网站会沿用。"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
+        }
+        fun apply(next: Int) {
+            percent = next.coerceIn(PersistenceManager.ZOOM_MIN, PersistenceManager.ZOOM_MAX)
+            view.settings.textZoom = percent
+            PersistenceManager.saveZoom(this, url, percent)
+            label.text = "$percent%"
+        }
+        fun stepButton(text: String, delta: Int) = Button(this).apply {
+            this.text = text
+            textSize = 20f
+            setOnClickListener { apply(percent + delta) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16), dp(12), dp(16), 0)
+            addView(stepButton("−", -PersistenceManager.ZOOM_STEP))
+            addView(stepButton("＋", PersistenceManager.ZOOM_STEP))
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(4))
+            addView(label); addView(hint); addView(row)
+        }
+        label.text = "$percent%"
+        AlertDialog.Builder(this)
+            .setTitle("网页缩放")
+            .setView(content)
+            .setNeutralButton("恢复 100%") { _, _ -> apply(PersistenceManager.ZOOM_DEFAULT) }
+            .setPositiveButton("完成", null)
+            .show()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

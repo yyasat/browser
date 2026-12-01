@@ -382,47 +382,8 @@ class BrowserDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
-    /**
-     * 删除网页时同步清理 MAL 内部快捷方式映射，并写入墓碑。
-     * Android 启动器上的固定图标不一定允许应用强制移除，所以调用方还需要 disableShortcuts。
-     */
-    fun deleteWebsiteAndShortcutMappings(id: Long, url: String): List<String> {
-        val shortcutIds = mutableListOf<String>()
-        readableDatabase.query(
-            "website_shortcut",
-            arrayOf("shortcut_id"),
-            "url = ?",
-            arrayOf(url),
-            null,
-            null,
-            null
-        ).use { cursor -> while (cursor.moveToNext()) shortcutIds += cursor.getString(0) }
-
-        writableDatabase.beginTransaction()
-        try {
-            writableDatabase.delete("saved_website", "id = ?", arrayOf(id.toString()))
-            shortcutIds.forEach { shortcutId ->
-                writableDatabase.insertWithOnConflict(
-                    "deleted_shortcut",
-                    null,
-                    ContentValues().apply {
-                        put("shortcut_id", shortcutId)
-                        put("deleted_at", System.currentTimeMillis())
-                    },
-                    SQLiteDatabase.CONFLICT_REPLACE
-                )
-            }
-            writableDatabase.delete("website_shortcut", "url = ?", arrayOf(url))
-            writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
-        }
-        return shortcutIds
-    }
-
-    fun deleteWebsite(id: Long) {
-        writableDatabase.delete("saved_website", "id = ?", arrayOf(id.toString()))
-    }
+    // Saved home websites are protected: there is intentionally no API to delete one.
+    // Website data is only removed when the user clears app data in Android settings.
 
     private fun WebsiteShortcut.toValues() = ContentValues().apply {
         if (id > 0) put("id", id)
