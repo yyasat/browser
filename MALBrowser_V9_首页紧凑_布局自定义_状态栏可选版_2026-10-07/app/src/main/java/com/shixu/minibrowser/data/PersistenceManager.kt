@@ -16,9 +16,9 @@ import android.webkit.WebView
  * - Home websites, categories, shortcuts: SQLite (BrowserDatabase).
  * - Per-site whole-page zoom level (CSS zoom, like Chrome): SharedPreferences below.
  *
- * Nothing here ever clears data. MAL has no per-site delete; website data is only removed when
- * the user clears it themselves (Android: Settings > Apps > 二改MAL > Storage > Clear data,
- * or uninstalling the app).
+ * Nothing here ever clears data automatically. Data is only removed when the user asks for it:
+ * the per-site "删除网站数据" action in MainActivity, clearing app data in Android settings, or
+ * uninstalling the app.
  */
 object PersistenceManager {
     private const val PREFS = "mal_persistence"

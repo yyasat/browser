@@ -70,6 +70,8 @@ import com.shixu.minibrowser.web.NativeWebBridge
 import com.shixu.minibrowser.web.SiteIdentityHelper
 import com.shixu.minibrowser.web.UrlTools
 import com.shixu.minibrowser.web.WebViewCompatibility
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -925,8 +927,9 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun showWebsiteMenu(site: SavedWebsite) {
-        // Websites saved to the home page are protected: there is intentionally no delete entry.
-        val items = arrayOf("打开", "移动到分类", "添加到桌面")
+        // Websites saved to the home page are protected: the entry itself cannot be deleted.
+        // Clearing a site's data is a separate, user-confirmed action.
+        val items = arrayOf("打开", "移动到分类", "添加到桌面", "删除网站数据")
         AlertDialog.Builder(this)
             .setTitle(site.title)
             .setItems(items) { _, which ->
@@ -934,6 +937,7 @@ open class MainActivity : AppCompatActivity() {
                     0 -> openSiteFromHome(site.url)
                     1 -> chooseCategory(site)
                     2 -> createAndPinShortcut(site.title, site.url, site.iconPath)
+                    3 -> confirmDeleteSiteData(site.url, site.title)
                 }
             }.show()
     }
@@ -1025,7 +1029,7 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun showBrowserMenu() {
-        val items = arrayOf("主页", "前进", "刷新", "强制刷新（拉取最新）", "网页缩放", "新建标签页", "标签页列表", "添加到桌面", "保存到首页", "添加网页", "新建分类", "浏览器设置")
+        val items = arrayOf("主页", "前进", "刷新", "强制刷新（拉取最新）", "网页缩放", "删除本网站数据", "新建标签页", "标签页列表", "添加到桌面", "保存到首页", "添加网页", "新建分类", "浏览器设置")
         AlertDialog.Builder(this)
             .setTitle("网页菜单")
             .setItems(items) { _, which ->
@@ -1036,13 +1040,14 @@ open class MainActivity : AppCompatActivity() {
                     2 -> refreshPage(hard = false)
                     3 -> refreshPage(hard = true)
                     4 -> showZoomDialog()
-                    5 -> openNewTab(null)
-                    6 -> showTabsDialog()
-                    7 -> showAddShortcutDialog()
-                    8 -> saveCurrentPageToLibrary()
-                    9 -> startActivity(Intent(this, SiteTestActivity::class.java).putExtra(SiteTestActivity.EXTRA_URL, webView.url))
-                    10 -> showAddCategoryDialog()
-                    11 -> startActivity(Intent(this, SettingsActivity::class.java))
+                    5 -> confirmDeleteSiteData(webView.url, lastPageTitle)
+                    6 -> openNewTab(null)
+                    7 -> showTabsDialog()
+                    8 -> showAddShortcutDialog()
+                    9 -> saveCurrentPageToLibrary()
+                    10 -> startActivity(Intent(this, SiteTestActivity::class.java).putExtra(SiteTestActivity.EXTRA_URL, webView.url))
+                    11 -> showAddCategoryDialog()
+                    12 -> startActivity(Intent(this, SettingsActivity::class.java))
                 }
             }.show()
     }
@@ -1674,7 +1679,7 @@ open class MainActivity : AppCompatActivity() {
             .setTitle("已成功持久化")
             .setMessage(
                 "网站的登录状态、Cookie、LocalStorage、IndexedDB、缓存、首页网页、分类、快捷方式和缩放设置都会长期保存在本机。\n\n" +
-                    "二改MAL 不提供删除单个网站数据的功能。只有你在系统设置里主动清除本应用数据，或卸载应用时，这些数据才会被清除。"
+                    "这些数据只会在你主动删除时清除：长按首页网页名称或在网页菜单中选择“删除网站数据”，或在系统设置里清除本应用数据、卸载应用。"
             )
             .setPositiveButton("知道了", null)
             .show()
@@ -1745,6 +1750,67 @@ open class MainActivity : AppCompatActivity() {
             .setNeutralButton("恢复 100%") { _, _ -> apply(PersistenceManager.ZOOM_DEFAULT) }
             .setPositiveButton("完成", null)
             .show()
+    }
+
+
+    // ---------------------------------------------------------------- per-site data deletion
+
+    /**
+     * User-initiated only: shows exactly which site will be cleared and requires confirmation.
+     * Never runs automatically.
+     */
+    private fun confirmDeleteSiteData(url: String?, displayName: String? = null) {
+        val host = PersistenceManager.hostOf(url)
+        if (url.isNullOrBlank() || host == null || !UrlTools.isHttpOrHttps(url)) {
+            Toast.makeText(this, "当前没有可清除数据的网站。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val name = displayName?.takeIf { it.isNotBlank() } ?: host
+        AlertDialog.Builder(this)
+            .setTitle("删除“$name”的网站数据？")
+            .setMessage(
+                "将清除 $host 的 Cookie、登录状态、LocalStorage、IndexedDB、缓存、Service Worker 和缩放设置。\n\n" +
+                    "删除后需要重新登录这个网站，且无法恢复。首页里的网页入口会保留。其他网站的数据不受影响。"
+            )
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除数据") { _, _ -> deleteSiteData(url, host, name) }
+            .show()
+    }
+
+    private fun deleteSiteData(url: String, host: String, name: String) {
+        PersistenceManager.saveZoom(this, url, PersistenceManager.ZOOM_DEFAULT)
+        val done = Runnable {
+            CookieManager.getInstance().flush()
+            if (isFinishing || isDestroyed) return@Runnable
+            Toast.makeText(this, "已删除“$name”的网站数据。", Toast.LENGTH_SHORT).show()
+            // Reload open tabs of this site so they no longer show the old session.
+            tabs.filter { PersistenceManager.hostOf(it.view.url) == host }.forEach { it.view.reload() }
+        }
+        val storage = android.webkit.WebStorage.getInstance()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+            // Clears cookies, DOM storage, IndexedDB, caches and service workers for the
+            // whole site (registrable domain), the same scope Chrome uses.
+            val result = runCatching { WebStorageCompat.deleteBrowsingDataForSite(storage, host, done) }
+            if (result.isSuccess) return
+        }
+        // Fallback for older WebView versions.
+        listOf("https://$host", "http://$host").forEach { origin -> runCatching { storage.deleteOrigin(origin) } }
+        expireCookies(host)
+        done.run()
+    }
+
+    /** Expire every cookie visible to the host and its parent domains. */
+    private fun expireCookies(host: String) {
+        val manager = CookieManager.getInstance()
+        val domains = generateSequence(host) { d -> d.substringAfter('.', "").takeIf { it.contains('.') } }.toList()
+        listOf("https://$host", "http://$host").forEach { origin ->
+            val raw = manager.getCookie(origin) ?: return@forEach
+            raw.split(';').map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }.forEach { cookieName ->
+                val expired = "$cookieName=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"
+                manager.setCookie(origin, expired)
+                domains.forEach { d -> manager.setCookie(origin, "$expired; Domain=.$d") }
+            }
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
