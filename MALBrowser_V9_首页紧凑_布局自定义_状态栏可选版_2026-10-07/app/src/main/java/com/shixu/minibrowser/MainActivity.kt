@@ -212,6 +212,15 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val incomingShortcut = if (intent.action == ShortcutManagerHelper.ACTION_OPEN_SHORTCUT) {
+            intent.getStringExtra(ShortcutManagerHelper.EXTRA_SHORTCUT_ID)
+        } else null
+        if (shortcutMode && incomingShortcut != null && incomingShortcut == currentShortcutId &&
+            UrlTools.isHttpOrHttps(webView.url.orEmpty())
+        ) {
+            setIntent(intent)
+            return
+        }
         setIntent(intent)
         handleLaunchIntent(intent, initialLaunch = false)
     }
@@ -631,6 +640,7 @@ open class MainActivity : AppCompatActivity() {
             val shortcut = database.getShortcut(shortcutId)
             if (shortcut != null) {
                 currentShortcutId = shortcutId
+                applyShortcutTaskIdentity(shortcut.title, shortcut.iconPath)
                 applyDisplayMode(shortcut.displayMode == DISPLAY_FULLSCREEN)
                 webView.loadUrl(shortcut.url)
                 return
@@ -652,6 +662,7 @@ open class MainActivity : AppCompatActivity() {
                     )
                 )
                 currentShortcutId = shortcutId
+                applyShortcutTaskIdentity(title, iconPath)
                 applyDisplayMode(true)
                 webView.loadUrl(fallbackUrl)
                 Toast.makeText(this, "已自动修复这个快捷方式的本地记录。", Toast.LENGTH_SHORT).show()
@@ -668,6 +679,21 @@ open class MainActivity : AppCompatActivity() {
             val lastUrl = database.getLastUrl()
             if (!lastUrl.isNullOrBlank()) openUrl(lastUrl) else showHome()
         } else showBrowserUi()
+    }
+
+    /**
+     * Each pinned web app runs in its own task (see ShortcutManagerHelper.taskUri). Label the
+     * task with the site's name and icon so Recents shows separate apps, not several "二改MAL".
+     */
+    private fun applyShortcutTaskIdentity(title: String, iconPath: String?) {
+        val icon = iconPath?.takeIf { it.isNotBlank() }?.let { path ->
+            val file = File(path).let { if (it.isAbsolute) it else File(filesDir, path) }
+            if (file.isFile) decodeIconSampled(file, dp(96), dp(96)) else null
+        }
+        val color = ContextCompat.getColor(this, R.color.surface)
+        @Suppress("DEPRECATION")
+        val description = android.app.ActivityManager.TaskDescription(title.ifBlank { "网页" }, icon, color)
+        runCatching { setTaskDescription(description) }
     }
 
     private fun applyDisplayMode(shortcutMode: Boolean) {

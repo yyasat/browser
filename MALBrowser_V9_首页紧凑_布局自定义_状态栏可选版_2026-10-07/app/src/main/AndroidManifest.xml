@@ -61,7 +61,9 @@
             android:alwaysRetainTaskState="true"
             android:excludeFromRecents="false"
             android:exported="false"
-            android:launchMode="singleTask"
+            android:documentLaunchMode="intoExisting"
+            android:launchMode="standard"
+            android:maxRecents="24"
             android:taskAffinity="${applicationId}.shortcut" />
 
         <service

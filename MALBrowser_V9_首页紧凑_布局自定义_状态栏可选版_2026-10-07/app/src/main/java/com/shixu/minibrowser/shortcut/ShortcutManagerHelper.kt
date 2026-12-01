@@ -37,7 +37,10 @@ object ShortcutManagerHelper {
             putExtra(EXTRA_SHORTCUT_URL, shortcut.url)
             putExtra(EXTRA_SHORTCUT_TITLE, shortcut.title)
             putExtra(EXTRA_SHORTCUT_ICON_PATH, shortcut.iconPath)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            // A unique data URI per shortcut gives each pinned web app its own task, so opening
+            // one PWA never replaces another. Re-opening the same shortcut returns to its task.
+            data = taskUri(shortcut.shortcutId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
         }
 
         val builder = ShortcutInfo.Builder(context, shortcut.shortcutId)
@@ -88,7 +91,10 @@ object ShortcutManagerHelper {
             putExtra(EXTRA_SHORTCUT_URL, shortcut.url)
             putExtra(EXTRA_SHORTCUT_TITLE, shortcut.title)
             putExtra(EXTRA_SHORTCUT_ICON_PATH, shortcut.iconPath)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            // A unique data URI per shortcut gives each pinned web app its own task, so opening
+            // one PWA never replaces another. Re-opening the same shortcut returns to its task.
+            data = taskUri(shortcut.shortcutId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
         }
         val builder = ShortcutInfo.Builder(context, shortcut.shortcutId)
             .setActivity(ComponentName(context, MainActivity::class.java))
@@ -117,6 +123,9 @@ object ShortcutManagerHelper {
                 }
         }
     }
+
+    fun taskUri(shortcutId: String): android.net.Uri =
+        android.net.Uri.Builder().scheme("mal-app").authority("shortcut").appendPath(shortcutId).build()
 
     private fun resolveIconFile(context: Context, iconPath: String?): File? {
         if (iconPath.isNullOrBlank()) return null
