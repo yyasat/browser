@@ -14,7 +14,7 @@ import android.webkit.WebView
  *   (app_webview/). The page is also asked to mark its storage "persistent" via
  *   navigator.storage.persist(), so the engine does not evict it under storage pressure.
  * - Home websites, categories, shortcuts: SQLite (BrowserDatabase).
- * - Per-site zoom level: SharedPreferences below.
+ * - Per-site whole-page zoom level (CSS zoom, like Chrome): SharedPreferences below.
  *
  * Nothing here ever clears data. MAL has no per-site delete; website data is only removed when
  * the user clears it themselves (Android: Settings > Apps > 二改MAL > Storage > Clear data,

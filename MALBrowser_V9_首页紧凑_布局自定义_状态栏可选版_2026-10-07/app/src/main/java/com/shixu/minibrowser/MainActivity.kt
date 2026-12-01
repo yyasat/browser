@@ -1685,8 +1685,13 @@ open class MainActivity : AppCompatActivity() {
     /** Apply the saved zoom when a page of a different site finishes loading in this tab. */
     private fun applySavedZoom(view: WebView, url: String) {
         if (!UrlTools.isHttpOrHttps(url)) return
-        val percent = PersistenceManager.zoomFor(this, url)
-        if (view.settings.textZoom != percent) view.settings.textZoom = percent
+        if (view.settings.textZoom != 100) view.settings.textZoom = 100
+        setPageZoom(view, PersistenceManager.zoomFor(this, url))
+    }
+
+    /** Whole-page zoom, like Chrome: CSS zoom on the root element so the page re-flows. */
+    private fun setPageZoom(view: WebView, percent: Int) {
+        view.evaluateJavascript("window.__MALApplyZoom && window.__MALApplyZoom($percent);", null)
     }
 
     private fun showZoomDialog() {
@@ -1705,14 +1710,14 @@ open class MainActivity : AppCompatActivity() {
             setPadding(0, dp(8), 0, dp(4))
         }
         val hint = TextView(this).apply {
-            text = "保存给 $host，下次打开这个网站会沿用。"
+            text = "整页缩放，保存给 $host，下次打开这个网站会沿用。"
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
         }
         fun apply(next: Int) {
             percent = next.coerceIn(PersistenceManager.ZOOM_MIN, PersistenceManager.ZOOM_MAX)
-            view.settings.textZoom = percent
+            setPageZoom(view, percent)
             PersistenceManager.saveZoom(this, url, percent)
             label.text = "$percent%"
         }

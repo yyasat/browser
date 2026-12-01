@@ -134,6 +134,10 @@ class NativeWebBridge(
     @JavascriptInterface
     fun currentUrl(): String = webViewProvider()?.url.orEmpty()
 
+    /** Saved whole-page zoom (percent) for the given page URL; read at document start. */
+    @JavascriptInterface
+    fun pageZoom(url: String?): Int = com.shixu.minibrowser.data.PersistenceManager.zoomFor(appContext, url)
+
     fun close() {
         downloads.values.forEach { it.closeQuietly(appContext, delete = true) }
         downloads.clear()
@@ -202,6 +206,23 @@ class NativeWebBridge(
                   root.appendChild(style);
                 } catch(_) {}
               })();
+
+              // Chrome-style whole-page zoom: scales text, images and layout together and re-flows
+              // the page. The saved level is applied before first paint to avoid a visible jump.
+              window.__MALApplyZoom = function(percent){
+                try {
+                  var p = Number(percent) || 100;
+                  var el = document.documentElement;
+                  if (!el) return;
+                  el.style.zoom = p === 100 ? "" : String(p / 100);
+                } catch(_) {}
+              };
+              try {
+                if (window.MALNative && window.MALNative.pageZoom) {
+                  var z = window.MALNative.pageZoom(location.href);
+                  if (z && z !== 100) window.__MALApplyZoom(z);
+                }
+              } catch(_) {}
 
               function nativeNotify(title, options){
                 try {
