@@ -195,6 +195,8 @@ class NativeWebBridge(
               // Android WebView paints the default focus ring orange (-webkit-focus-ring-color),
               // while Chrome paints it near-black. Override only that UA default: :where() has
               // zero specificity, so any outline a site defines still takes precedence.
+              // The tap highlight (the blue\/grey block flashed on tap) is removed the same way: it is
+              // set once on the root and inherited, so a site that sets its own colour still wins.
               (function installFocusStyle(){
                 try {
                   if (document.getElementById("__mal_focus_style")) return;
@@ -202,7 +204,8 @@ class NativeWebBridge(
                   if (!root) { document.addEventListener("DOMContentLoaded", installFocusStyle, { once: true }); return; }
                   var style = document.createElement("style");
                   style.id = "__mal_focus_style";
-                  style.textContent = ":where(:focus-visible){outline-color:#101010;}";
+                  style.textContent = ":where(:focus-visible){outline-color:#101010;}" +
+                    ":where(html){-webkit-tap-highlight-color:transparent;}";
                   root.appendChild(style);
                 } catch(_) {}
               })();
