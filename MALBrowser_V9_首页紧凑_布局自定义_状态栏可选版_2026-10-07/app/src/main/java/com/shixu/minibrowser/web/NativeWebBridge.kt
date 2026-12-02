@@ -139,7 +139,25 @@ class NativeWebBridge(
     fun pageZoom(url: String?): Int = com.shixu.minibrowser.data.PersistenceManager.zoomFor(appContext, url)
 
     @JavascriptInterface
+    fun setBackgroundColor(hex: String?) {
+        try {
+            val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
+            else android.graphics.Color.parseColor(hex)
+            webViewProvider()?.setBackgroundColor(color)
+        } catch(_: Exception) {}
+    }
+
+    @JavascriptInterface
     fun pageZoom(url: String?): Int = com.shixu.minibrowser.data.PersistenceManager.zoomFor(appContext, url)
+
+    @JavascriptInterface
+    fun setBackgroundColor(hex: String?) {
+        try {
+            val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
+            else android.graphics.Color.parseColor(hex)
+            webViewProvider()?.setBackgroundColor(color)
+        } catch(_: Exception) {}
+    }
     @JavascriptInterface
 
     @JavascriptInterface
