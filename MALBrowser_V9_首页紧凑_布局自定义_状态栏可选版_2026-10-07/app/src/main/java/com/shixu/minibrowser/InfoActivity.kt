@@ -184,7 +184,7 @@ MAL 的目标是“让大量常用网页更像 App 一样被长期管理”，�
 
 【版本】
 • versionName：2.11.0
-• versionCode：14
+• versionCode：14 → 2.12.0 (versionCode 15)
 
 
 MAL 浏览器 2.10.0 · 2026.11.29

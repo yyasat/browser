@@ -54,6 +54,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.shixu.minibrowser.backup.BackupManager
@@ -1500,7 +1501,7 @@ open class MainActivity : AppCompatActivity() {
 
     /** Create a WebView tab, attach it to the container and optionally make it visible. */
     private fun addTab(select: Boolean): BrowserTab {
-        val view = WebView(this).apply {
+        val view = com.shixu.minibrowser.web.MalWebView(this) { collapseImePaddingEarly() }.apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -1671,17 +1672,96 @@ open class MainActivity : AppCompatActivity() {
      * keyboard appears, the focused field inside the page is scrolled into view so sites
      * that never move their own layout stay usable.
      */
+    private var imeAnimating = false
+    private val imeVisibleFrame = android.graphics.Rect()
+
+    /**
+     * Keeps the page above the keyboard without leaving a blank band behind.
+     *
+     * Android 11+: follow the system IME animation frame by frame, so the space shrinks and
+     * grows together with the keyboard.
+     * Android 10 and below: inset callbacks are unreliable (in immersive/fullscreen web-app
+     * mode the "keyboard hidden" update is often never delivered), so the keyboard height is
+     * measured from the window's visible frame on every layout pass instead.
+     */
     private fun configureImeInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(binding.browserScreen) { view, insets ->
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val bottom = if (ime.bottom > 0) (ime.bottom - bars.bottom).coerceAtLeast(0) else 0
-            if (view.paddingBottom != bottom) {
-                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
-                if (bottom > 0) view.postDelayed({ scrollFocusedFieldIntoView() }, 160L)
+        val target = binding.browserScreen
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ViewCompat.setWindowInsetsAnimationCallback(
+                target,
+                object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                        if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) imeAnimating = true
+                    }
+
+                    override fun onProgress(
+                        insets: WindowInsetsCompat,
+                        runningAnimations: MutableList<WindowInsetsAnimationCompat>
+                    ): WindowInsetsCompat {
+                        if (runningAnimations.any { it.typeMask and WindowInsetsCompat.Type.ime() != 0 }) {
+                            setImePadding(imeHeightFrom(insets))
+                        }
+                        return insets
+                    }
+
+                    override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                        if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) {
+                            imeAnimating = false
+                            syncImePadding()
+                        }
+                    }
+                }
+            )
+            ViewCompat.setOnApplyWindowInsetsListener(target) { _, insets ->
+                if (!imeAnimating) setImePadding(imeHeightFrom(insets))
+                insets
             }
-            insets
+        } else {
+            binding.root.viewTreeObserver.addOnGlobalLayoutListener { syncImePadding() }
         }
+    }
+
+    /** IME height that the browser screen itself must reserve (the root already pads the nav bar). */
+    private fun imeHeightFrom(insets: WindowInsetsCompat): Int =
+        (insets.getInsets(WindowInsetsCompat.Type.ime()).bottom - binding.root.paddingBottom).coerceAtLeast(0)
+
+    private fun measuredImeHeight(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val insets = ViewCompat.getRootWindowInsets(binding.root) ?: return 0
+            return imeHeightFrom(insets)
+        }
+        val decor = window.decorView
+        if (decor.height <= 0) return 0
+        decor.getWindowVisibleDisplayFrame(imeVisibleFrame)
+        val covered = decor.height - imeVisibleFrame.bottom
+        // Below ~15% of the screen this is just the navigation bar, not a keyboard.
+        val keyboard = if (covered > decor.height * 0.15f) covered else 0
+        return (keyboard - binding.root.paddingBottom).coerceAtLeast(0)
+    }
+
+    private fun syncImePadding() {
+        if (!::binding.isInitialized || imeAnimating) return
+        setImePadding(measuredImeHeight())
+    }
+
+    private fun setImePadding(px: Int) {
+        val view = binding.browserScreen
+        if (view.paddingBottom == px) return
+        val wasClosed = view.paddingBottom == 0
+        view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, px)
+        if (px > 0 && wasClosed) view.postDelayed({ scrollFocusedFieldIntoView() }, 160L)
+    }
+
+    /**
+     * Back while the keyboard is open: drop the reserved space right away instead of waiting
+     * for the system to report the keyboard is gone, then re-measure once it has settled in
+     * case the input method kept itself open.
+     */
+    private fun collapseImePaddingEarly() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
+        if (binding.browserScreen.paddingBottom == 0) return
+        setImePadding(0)
+        binding.browserScreen.postDelayed({ syncImePadding() }, 350L)
     }
 
     private fun scrollFocusedFieldIntoView() {
