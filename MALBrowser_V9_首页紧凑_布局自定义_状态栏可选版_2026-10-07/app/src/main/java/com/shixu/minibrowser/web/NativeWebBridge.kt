@@ -140,6 +140,7 @@ class NativeWebBridge(
 
     @JavascriptInterface
     fun pageZoom(url: String?): Int = com.shixu.minibrowser.data.PersistenceManager.zoomFor(appContext, url)
+    @JavascriptInterface
 
     @JavascriptInterface
     @JavascriptInterface
