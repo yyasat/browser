@@ -141,6 +141,8 @@ class NativeWebBridge(
     @JavascriptInterface
     @JavascriptInterface
     @JavascriptInterface
+    fun setBackgroundColor 
+    
     fun setBackgroundColor(hex: String?) {
         try {
             val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
@@ -153,6 +155,8 @@ class NativeWebBridge(
     fun pageZoom(url: String?): Int = com.shixu.minibrowser.data.PersistenceManager.zoomFor(appContext, url)
 
     @JavascriptInterface
+    fun setBackgroundColor 
+    
     fun setBackgroundColor(hex: String?) {
         try {
             val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
@@ -165,6 +169,8 @@ class NativeWebBridge(
     @JavascriptInterface
     @JavascriptInterface
     @JavascriptInterface
+    
+    fun setBackgroundColor 
     
     fun setBackgroundColor(hex: String?) {
         try {

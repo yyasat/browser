@@ -148,12 +148,12 @@ jobs:
               "dist/$APK_NAME.sha256" \
               "dist/update.json" \
               --clobber
-            gh release edit "$TAG" --title "MAL 浏览器 $VERSION_NAME" --notes-file "$NOTES_FILE"
+            gh release edit "$TAG" --title "二改MAL $VERSION_NAME" --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" \
               "dist/$APK_NAME" \
               "dist/$APK_NAME.sha256" \
               "dist/update.json" \
-              --title "MAL 浏览器 $VERSION_NAME" \
+              --title "二改MAL $VERSION_NAME" \
               --notes-file "$NOTES_FILE"
           fi
