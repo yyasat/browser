@@ -140,6 +140,7 @@ class NativeWebBridge(
 
     @JavascriptInterface
     @JavascriptInterface
+    @JavascriptInterface
     fun setBackgroundColor(hex: String?) {
         try {
             val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
