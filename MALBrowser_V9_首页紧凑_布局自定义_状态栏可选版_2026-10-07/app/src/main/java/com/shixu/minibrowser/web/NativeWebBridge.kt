@@ -134,52 +134,6 @@ class NativeWebBridge(
     @JavascriptInterface
     fun currentUrl(): String = webViewProvider()?.url.orEmpty()
 
-    /** Saved whole-page zoom (percent) for the given page URL; read at document start. */
-    @JavascriptInterface
-    fun pageZoom(url: String?): Int = com.shixu.minibrowser.data.PersistenceManager.zoomFor(appContext, url)
-
-    @JavascriptInterface
-    @JavascriptInterface
-    @JavascriptInterface
-    fun setBackgroundColor 
-    
-    fun setBackgroundColor(hex: String?) {
-        try {
-            val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
-            else android.graphics.Color.parseColor(hex)
-            webViewProvider()?.setBackgroundColor(color)
-        } catch(_: Exception) {}
-    }
-
-    @JavascriptInterface
-    fun pageZoom(url: String?): Int = com.shixu.minibrowser.data.PersistenceManager.zoomFor(appContext, url)
-
-    @JavascriptInterface
-    fun setBackgroundColor 
-    
-    fun setBackgroundColor(hex: String?) {
-        try {
-            val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
-            else android.graphics.Color.parseColor(hex)
-            webViewProvider()?.setBackgroundColor(color)
-        } catch(_: Exception) {}
-    }
-    @JavascriptInterface
-
-    @JavascriptInterface
-    @JavascriptInterface
-    @JavascriptInterface
-    
-    fun setBackgroundColor 
-    
-    fun setBackgroundColor(hex: String?) {
-        try {
-            val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
-            else android.graphics.Color.parseColor(hex)
-            webViewProvider()?.setBackgroundColor(color)
-        } catch(_: Exception) {}
-    }
-
     fun close() {
         downloads.values.forEach { it.closeQuietly(appContext, delete = true) }
         downloads.clear()
@@ -237,8 +191,6 @@ class NativeWebBridge(
               // Android WebView paints the default focus ring orange (-webkit-focus-ring-color),
               // while Chrome paints it near-black. Override only that UA default: :where() has
               // zero specificity, so any outline a site defines still takes precedence.
-              // The tap highlight (the blue\/grey block flashed on tap) is removed the same way: it is
-              // set once on the root and inherited, so a site that sets its own colour still wins.
               (function installFocusStyle(){
                 try {
                   if (document.getElementById("__mal_focus_style")) return;
@@ -246,41 +198,10 @@ class NativeWebBridge(
                   if (!root) { document.addEventListener("DOMContentLoaded", installFocusStyle, { once: true }); return; }
                   var style = document.createElement("style");
                   style.id = "__mal_focus_style";
-                  style.textContent = ":where(:focus-visible){outline-color:#101010;}" +
-                    ":where(html){-webkit-tap-highlight-color:transparent;}";
+                  style.textContent = ":where(:focus-visible){outline-color:#101010;}";
                   root.appendChild(style);
                 } catch(_) {}
               })();
-
-              // Chrome-style whole-page zoom: scales text, images and layout together and re-flows
-              // the page. The saved level is applied before first paint to avoid a visible jump.
-              window.__MALApplyZoom = function(percent){
-                try {
-                  var p = Number(percent) || 100;
-                  var el = document.documentElement;
-                  if (!el) return;
-                  el.style.zoom = p === 100 ? "" : String(p / 100);
-                } catch(_) {}
-              };
-              try {
-                if (window.MALNative && window.MALNative.pageZoom) {
-                  var z = window.MALNative.pageZoom(location.href);
-                  if (z && z !== 100) window.__MALApplyZoom(z);
-                }
-              } catch(_) {}
-
-              // Extend page background color to screen edges (no dark borders).
-              window.__MALSyncBgColor = function(){
-                try {
-                  var style = window.getComputedStyle(document.body);
-                  var color = style.backgroundColor || "white";
-                  if (window.MALNative && window.MALNative.setBackgroundColor) {
-                    window.MALNative.setBackgroundColor(color);
-                  }
-                } catch(_) {}
-              };
-              window.__MALSyncBgColor();
-              document.addEventListener("DOMContentLoaded", window.__MALSyncBgColor);
 
               function nativeNotify(title, options){
                 try {
