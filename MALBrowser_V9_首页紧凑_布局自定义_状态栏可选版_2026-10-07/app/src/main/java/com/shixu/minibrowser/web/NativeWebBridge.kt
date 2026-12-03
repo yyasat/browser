@@ -138,6 +138,15 @@ class NativeWebBridge(
     @JavascriptInterface
     fun pageZoom(url: String?): Int = com.shixu.minibrowser.data.PersistenceManager.zoomFor(appContext, url)
 
+    @JavascriptInterface
+    fun setBackgroundColor(hex: String?) {
+        try {
+            val color = if (hex == null || hex.isBlank()) android.graphics.Color.WHITE
+            else android.graphics.Color.parseColor(hex)
+            webViewProvider()?.setBackgroundColor(color)
+        } catch(_: Exception) {}
+    }
+
     fun close() {
         downloads.values.forEach { it.closeQuietly(appContext, delete = true) }
         downloads.clear()
@@ -226,6 +235,19 @@ class NativeWebBridge(
                   if (z && z !== 100) window.__MALApplyZoom(z);
                 }
               } catch(_) {}
+
+              // Extend page background color to screen edges (no dark borders).
+              window.__MALSyncBgColor = function(){
+                try {
+                  var style = window.getComputedStyle(document.body);
+                  var color = style.backgroundColor || "white";
+                  if (window.MALNative && window.MALNative.setBackgroundColor) {
+                    window.MALNative.setBackgroundColor(color);
+                  }
+                } catch(_) {}
+              };
+              window.__MALSyncBgColor();
+              document.addEventListener("DOMContentLoaded", window.__MALSyncBgColor);
 
               function nativeNotify(title, options){
                 try {

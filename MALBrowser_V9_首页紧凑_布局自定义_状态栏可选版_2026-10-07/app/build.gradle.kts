@@ -22,8 +22,8 @@ android {
         applicationId = "com.yyasat.ergaimal"
         minSdk = 29
         targetSdk = 36
-        versionCode = 15
-        versionName = "2.12.0"
+        versionCode = 17
+        versionName = "2.14.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
